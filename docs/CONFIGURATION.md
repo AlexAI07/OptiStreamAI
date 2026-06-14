@@ -7,6 +7,8 @@ and **source constants** (tunables in the Python modules).
 ## Environment variables
 
 Read by `ui/state.py`. All are optional; defaults keep the app on generated data.
+A local `.env` file (copy from `.env.example`) is auto-loaded by `app.py`;
+real environment variables take precedence over `.env`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

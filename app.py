@@ -5,7 +5,27 @@ top-level module navigation. Each module lives in views/.
 """
 from __future__ import annotations
 
+import os
+
 import streamlit as st
+
+
+def _load_dotenv() -> None:
+    """Load KEY=VALUE pairs from a local .env (if present) into the environment.
+    Dependency-free; existing env vars take precedence. See .env.example."""
+    from pathlib import Path
+    env = Path(__file__).with_name(".env")
+    if not env.exists():
+        return
+    for line in env.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
 
 st.set_page_config(page_title="OptiStreamAI",
                    page_icon="📈", layout="wide",
