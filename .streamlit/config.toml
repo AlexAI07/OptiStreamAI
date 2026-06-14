@@ -1,0 +1,11 @@
+# Theme matched to the OptiStreamAI TypeScript app (dark operational SaaS).
+[theme]
+base = "dark"
+primaryColor = "#2dd4bf"
+backgroundColor = "#0a0e16"
+secondaryBackgroundColor = "#141d2d"
+textColor = "#e8eef8"
+font = "sans serif"
+
+[server]
+headless = true

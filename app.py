@@ -33,9 +33,11 @@ st.set_page_config(page_title="OptiStreamAI",
 
 from optistreamai.streams import PLATFORMS, REGIONS, STREAM_TYPES  # noqa: E402
 from ui import state  # noqa: E402
+from ui.theme import inject_theme  # noqa: E402
 from views import (anomaly_detection, dashboard, feedback,  # noqa: E402
                    incidents, ingestion)
 
+inject_theme()
 state.init_state()
 
 # ---------------- navigation (top of sidebar) ----------------

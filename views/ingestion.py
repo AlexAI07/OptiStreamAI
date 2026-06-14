@@ -9,6 +9,7 @@ from optistreamai.metrics import (aggregate_series, filtered_streams, fmt_num,
                                   stream_status)
 from optistreamai.streams import stream_name
 from ui import charts, components as cm, state
+from ui.theme import card
 
 
 def render():
@@ -37,33 +38,34 @@ def render():
         ("Error Rate", f"{pct(errors, valid + rejected):.2f}%", "errors / total"),
     ])
 
-    st.divider()
-    st.markdown("**Event Ingestion Throughput**")
-    if not agg.empty:
-        st.plotly_chart(charts.throughput_chart(agg), use_container_width=True)
+    st.write("")
+    with card("Event Ingestion Throughput",
+              "Aggregate events/sec across selected streams"):
+        if not agg.empty:
+            st.plotly_chart(charts.throughput_chart(agg), use_container_width=True)
 
-    st.divider()
     left, right = st.columns(2)
     with left:
-        st.markdown("**Stream Health**")
-        rows = []
-        for s in streams:
-            df = slice_points(ds.frames.get(s.id), now, filters["range"])
-            last = df.iloc[-1] if df is not None and not df.empty else None
-            rows.append({
-                "Stream": s.name,
-                "Status": cm.status(stream_status(ds.frames.get(s.id))),
-                "Events Recv": fmt_num((df["valid_events"] + df["rejected_events"]).sum()) if last is not None else "-",
-                "Errors": fmt_num(df["errors"].sum()) if last is not None else "-",
-                "Lag": f"{last['lag']:.1f}s" if last is not None else "-",
-                "Updated": fmt_time(int(last["ts"])) if last is not None else "-",
-            })
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        with card("Stream Health", "Per-stream ingestion status"):
+            rows = []
+            for s in streams:
+                df = slice_points(ds.frames.get(s.id), now, filters["range"])
+                last = df.iloc[-1] if df is not None and not df.empty else None
+                rows.append({
+                    "Stream": s.name,
+                    "Status": cm.status(stream_status(ds.frames.get(s.id))),
+                    "Events": fmt_num((df["valid_events"] + df["rejected_events"]).sum()) if last is not None else "-",
+                    "Errors": fmt_num(df["errors"].sum()) if last is not None else "-",
+                    "Lag": f"{last['lag']:.1f}s" if last is not None else "-",
+                    "Updated": fmt_time(int(last["ts"])) if last is not None else "-",
+                })
+            st.dataframe(pd.DataFrame(rows), hide_index=True,
+                         use_container_width=True)
     with right:
-        st.markdown("**Ingestion Log**")
-        logs = [l for l in ds.logs
-                if l.stream_id in ids and in_range(l.ts, now, filters["range"])][:60]
-        lines = "\n".join(
-            f"{fmt_time(l.ts)}  {l.level:<4}  [{stream_name(l.stream_id)}] {l.message}"
-            for l in logs)
-        st.code(lines or "No log entries in range.", language="log")
+        with card("Ingestion Log", "Live healthy / critical ingestion events"):
+            logs = [l for l in ds.logs
+                    if l.stream_id in ids and in_range(l.ts, now, filters["range"])][:60]
+            lines = "\n".join(
+                f"{fmt_time(l.ts)}  {l.level:<4}  [{stream_name(l.stream_id)}] {l.message}"
+                for l in logs)
+            st.code(lines or "No log entries in range.", language="log")

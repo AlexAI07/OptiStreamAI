@@ -19,16 +19,13 @@ with the [project README](../README.md), then use the guides below.
 
 ## Screenshots
 
-Captured from the running app (`scripts/shots.py`); stored in
-[`screenshots/`](screenshots/):
-
-| Module | Image |
-| --- | --- |
-| Dashboard | `screenshots/dashboard.png` |
-| Ingestion Monitoring | `screenshots/ingestion.png` |
-| Anomaly Detection Console | `screenshots/anomaly.png` |
-| Incident Correlation Center | `screenshots/incidents.png` |
-| Feedback Loop & Model Improvement | `screenshots/feedback.png` |
+Captured from the running app with `scripts/shots.py`. The full set (10 desktop
+page/workflow shots + 5 mobile shots) and a complete index are in
+[SCREENSHOTS.md](SCREENSHOTS.md); images are under
+[`screenshots/desktop/`](screenshots/desktop/) and
+[`screenshots/mobile/`](screenshots/mobile/). The five module images used inline
+in [USAGE.md](USAGE.md) (`screenshots/dashboard.png`, etc.) are also refreshed by
+the same script.
 
 ## Validation scripts
 

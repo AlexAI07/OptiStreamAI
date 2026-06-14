@@ -8,6 +8,7 @@ from optistreamai.metrics import (aggregate_series, filtered_streams, fmt_num,
 from ui import components as cm
 from ui import charts
 from ui import state
+from ui.theme import card
 
 
 def render():
@@ -40,42 +41,45 @@ def render():
         ("Active Streams", str(active), f"of {len(streams)} monitored"),
     ])
 
-    st.divider()
+    st.write("")
     left, right = st.columns([2, 1])
     with left:
-        st.markdown("**Data Quality Score**")
-        st.caption("Composite DQ score (reject rate, anomaly score, errors)")
-        if not agg.empty:
-            st.plotly_chart(charts.quality_score_chart(agg),
-                            use_container_width=True)
+        with card("Data Quality Score",
+                  "Composite DQ score (reject rate, anomaly score, errors)"):
+            if not agg.empty:
+                st.plotly_chart(charts.quality_score_chart(agg),
+                                use_container_width=True)
     with right:
-        st.markdown("**Stream Health**")
-        for s in streams:
-            df = ds.frames.get(s.id)
-            stt = stream_status(df)
-            last_q = df["quality_score"].iloc[-1] if df is not None and not df.empty else "-"
-            st.markdown(f"{cm.STATUS_EMOJI.get(stt,'')} **{s.name}** "
-                        f"&nbsp;`{s.platform} / {s.region}` "
-                        f"&nbsp; DQ {last_q}", unsafe_allow_html=True)
+        with card("Stream Health", "Current status per stream"):
+            for s in streams:
+                df = ds.frames.get(s.id)
+                stt = stream_status(df)
+                last_q = (df["quality_score"].iloc[-1]
+                          if df is not None and not df.empty else "-")
+                st.markdown(
+                    f"{cm.STATUS_EMOJI.get(stt,'')} **{s.name}** "
+                    f"&nbsp;<span style='color:#5f6c82'>{s.platform} / {s.region}</span>"
+                    f" &nbsp; DQ {last_q}", unsafe_allow_html=True)
 
-    st.divider()
-    st.markdown("**Recent Data Issues**")
-    issues = [i for i in state.issues_view(ds)
-              if i.stream_id in ids and in_range(i.ts, state.now_ms(), filters["range"])][:25]
-    if issues:
-        df = cm.issues_table(issues)
-        event = st.dataframe(
-            df, hide_index=True, use_container_width=True,
-            on_select="rerun", selection_mode="single-row",
-            column_order=["Time", "Severity", "Issue Type", "Stream",
-                          "Root Cause", "Source", "Status"],
-            key="dash_issues")
-        iid = cm.selected_id(event, df)
-        if iid:
-            obj = next((i for i in issues if i.id == iid), None)
-            if obj and obj.status != "resolved":
-                if st.button(f"Resolve {iid}", key="resolve_issue"):
-                    state.set_issue_status(iid, "resolved")
-                    st.rerun()
-    else:
-        st.info("No issues in the selected range/filters.")
+    with card("Recent Data Issues",
+              "Validation rejections and detected anomalies"):
+        issues = [i for i in state.issues_view(ds)
+                  if i.stream_id in ids
+                  and in_range(i.ts, state.now_ms(), filters["range"])][:25]
+        if issues:
+            df = cm.issues_table(issues)
+            event = st.dataframe(
+                df, hide_index=True, use_container_width=True,
+                on_select="rerun", selection_mode="single-row",
+                column_order=["Time", "Severity", "Issue Type", "Stream",
+                              "Root Cause", "Source", "Status"],
+                key="dash_issues")
+            iid = cm.selected_id(event, df)
+            if iid:
+                obj = next((i for i in issues if i.id == iid), None)
+                if obj and obj.status != "resolved":
+                    if st.button(f"Resolve {iid}", key="resolve_issue"):
+                        state.set_issue_status(iid, "resolved")
+                        st.rerun()
+        else:
+            st.info("No issues in the selected range/filters.")
