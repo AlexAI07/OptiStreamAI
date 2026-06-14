@@ -36,7 +36,7 @@ nav = st.navigation(pages)
 # ---------------- sidebar: brand + controls + filters ----------------
 with st.sidebar:
     st.markdown("## OptiStream**AI**")
-    st.caption("Data quality & anomaly operations")
+    st.caption(f"Data quality & anomaly operations · source: {state.active_source()}")
 
     st.divider()
     st.markdown("**Scenario**")

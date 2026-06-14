@@ -3,6 +3,7 @@ user-action overrides that persist across reruns (analogous to the React store).
 """
 from __future__ import annotations
 
+import os
 import time
 
 import streamlit as st
@@ -14,10 +15,27 @@ DEFAULT_FILTERS = {"range": "6h", "platform": "all", "region": "all",
                    "stream_type": "all"}
 
 
+def active_source() -> str:
+    """Data source selected via the OPTISTREAM_SOURCE env var (default 'mock')."""
+    return os.environ.get("OPTISTREAM_SOURCE", "mock").lower()
+
+
 @st.cache_data(show_spinner="Running ARIMA + IsolationForest on telemetry...")
-def get_dataset(seed: int, now_minute: int) -> Dataset:
-    """Cached so ARIMA/IsolationForest run once per (scenario, minute)."""
-    return build_dataset(now_minute * 60_000, seed)
+def get_dataset(seed: int, now_minute: int, source: str) -> Dataset:
+    """Cached so ARIMA/IsolationForest run once per (scenario, minute, source)."""
+    now = now_minute * 60_000
+    if source == "bigquery":
+        from optistreamai.connectors.bigquery import build_dataset_from_bigquery
+        return build_dataset_from_bigquery(
+            os.environ["OPTISTREAM_BQ_TABLE"], now,
+            hours=int(os.environ.get("OPTISTREAM_BQ_HOURS", "3")),
+            project=os.environ.get("OPTISTREAM_BQ_PROJECT"))
+    if source == "pubsub":
+        from optistreamai.connectors.pubsub import build_dataset_from_pubsub
+        return build_dataset_from_pubsub(
+            os.environ["OPTISTREAM_PUBSUB_PROJECT"],
+            os.environ["OPTISTREAM_PUBSUB_SUBSCRIPTION"], now)
+    return build_dataset(now, seed)
 
 
 def now_ms() -> int:
@@ -48,7 +66,16 @@ def get_filters() -> dict:
 
 def current_dataset() -> Dataset:
     # round to the minute so a live clock does not refit every second
-    return get_dataset(st.session_state.seed, now_ms() // 60_000)
+    source = active_source()
+    minute = now_ms() // 60_000
+    try:
+        return get_dataset(st.session_state.seed, minute, source)
+    except Exception as exc:  # real source misconfigured/unreachable -> mock
+        if source != "mock":
+            st.warning(f"Data source '{source}' unavailable ({exc}). "
+                       f"Falling back to generated data.")
+            return get_dataset(st.session_state.seed, minute, "mock")
+        raise
 
 
 # ---- override application (immutable dataset + session overrides) ----

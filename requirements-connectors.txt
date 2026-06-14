@@ -1,0 +1,6 @@
+# Optional dependencies for the real data-source connectors.
+# Install only if you use the BigQuery or Pub/Sub connectors:
+#   pip install -r requirements-connectors.txt
+google-cloud-bigquery>=3.25
+google-cloud-pubsub>=2.23
+db-dtypes>=1.3
