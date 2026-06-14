@@ -17,9 +17,9 @@ _CSS = """
   --accent:#2dd4bf; --accent-dim:#14b8a6;
 }
 
-/* tighten the main canvas + hide Streamlit chrome for clean screenshots */
+/* comfortable page padding + hide Streamlit chrome for clean screenshots */
 .block-container, [data-testid="stMainBlockContainer"] {
-  padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1500px;
+  padding: 1.6rem 3rem 3rem 3rem !important; max-width: 1600px;
 }
 [data-testid="stToolbar"], [data-testid="stDecoration"] { display: none; }
 [data-testid="stHeader"] { background: transparent; }
@@ -58,6 +58,7 @@ h3 { font-size: 1.0rem; }
 [data-testid="stSidebar"] {
   background: var(--bg-elev); border-right: 1px solid var(--border);
 }
+[data-testid="stSidebarUserContent"] { padding: 1rem 1.1rem 2rem 1.1rem !important; }
 [data-testid="stSidebar"] [data-testid="stMetric"] { background: transparent; }
 
 /* buttons -> TS .btn / .btn-primary */
