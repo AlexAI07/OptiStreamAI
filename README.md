@@ -15,6 +15,26 @@ This is a Python implementation of the OptiStreamAI system. (A React/TypeScript
 sibling exists in a separate repository.) The analytics engine uses the real
 libraries the platform is designed around, so detection is computed, not mocked.
 
+## For researchers
+
+OptiStreamAI is open source under the Apache License 2.0. The repository
+includes a reproducible research benchmark:
+
+- `optistreamai/trend.py`: the day-ahead trend detector (learn the expected
+  KPI trend from history, compare live data with it, flag sustained gaps).
+- `optistreamai/bench/faultgen.py`: a labeled synthetic dataset generator
+  that injects drops, gradual leaks, duplicates, delays, stuck values and
+  gaps.
+- `optistreamai/bench/run.py`: a like-for-like comparison against standard
+  baselines with an equal false alarm budget.
+
+```bash
+python -m optistreamai.bench.run --seed 1 --out results
+```
+
+Protocol, metrics, reference results and suggested student projects are in
+[docs/BENCHMARK.md](docs/BENCHMARK.md). All data is synthetic.
+
 ## Quick start
 
 ```bash
@@ -92,6 +112,9 @@ optistreamai-python/
 | --- | --- |
 | `streamlit run app.py` | Start the app. |
 | `python scripts/smoke.py` | Validate the engine end to end (real ARIMA + IsolationForest) and print a summary. |
+| `python -m optistreamai.bench.faultgen --out data/bench` | Generate a labeled synthetic fault dataset. |
+| `python -m optistreamai.bench.run --seed 1` | Run the detection benchmark. |
+| `python -m pytest -q tests` | Run the benchmark tests. |
 
 ## The five reference streams
 
@@ -110,3 +133,7 @@ beacon, buffering spike, regional outage, schema drift.
 - **Live updates** are a session auto-refresh plus a Regenerate control rather
   than a continuous per-second tick.
 - **No backend service or authentication.**
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

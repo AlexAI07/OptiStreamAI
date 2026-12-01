@@ -1,0 +1,171 @@
+# Research benchmark: detecting silent data faults in streaming KPIs
+
+This guide is for researchers and students who want to evaluate the
+OptiStreamAI method independently. Everything here runs offline on a laptop
+and uses only synthetic data.
+
+## The question
+
+Streaming services turn client events (plays, ad impressions, heartbeats)
+into KPIs. When events are lost, duplicated, delayed or stuck in a pipeline,
+the KPIs keep flowing and look plausible. Can a day-ahead trend forecast,
+trained on history, catch these faults earlier and more reliably than
+standard rules, at an equal false alarm budget?
+
+## The method under test
+
+`optistreamai/trend.py` (`DayAheadTrend`):
+
+1. Fit a model of log(1 + KPI) on history: Fourier terms for the daily shape,
+   a weekend indicator and weekend-specific daily terms, with ARMA(1,1)
+   errors (statsmodels SARIMAX).
+2. At the start of each day, update the model state with everything observed
+   so far (no refit) and forecast the whole day.
+3. Score each point by its relative deviation from the forecast.
+4. Raise an anomaly when the deviation stays above the threshold (default 10
+   percent) for 3 consecutive points (15 minutes).
+
+Because the forecast is fixed for the day, it does not absorb a fault as it
+develops. This is the main difference from the earlier one-step-ahead ARIMA
+mode (`arima_one_step` below), which adapts within minutes and therefore
+misses gradual leaks and long level shifts.
+
+## Quick start
+
+```bash
+pip install -r requirements.txt
+python -m optistreamai.bench.faultgen --out data/bench --seed 1   # labeled dataset
+python -m optistreamai.bench.run --data data/bench --out results  # benchmark
+python -m pytest -q tests                                          # checks
+```
+
+`run` can also generate the data in memory: `python -m optistreamai.bench.run --seed 1`.
+A full run takes about 1 to 2 minutes on a laptop. Use `--only` to run a
+subset of detectors, for example `--only seasonal_profile optistreamai_trend`.
+
+## The dataset
+
+`optistreamai/bench/faultgen.py` writes three files:
+
+| File | Contents |
+| --- | --- |
+| `kpis.csv` | `ts, stream_id, kpi, value, label, fault_id, split`. One row per stream per 5 minutes. |
+| `faults.csv` | One row per injected fault: `fault_id, stream_id, type, start_idx, end_idx, magnitude, start_ts, end_ts`. |
+| `meta.json` | Seed, every generator parameter, split boundaries and fault definitions. |
+
+Defaults: 5 streams, 28 days at 5-minute resolution (40,320 points). Each
+stream has a daily viewing curve, a weekend lift, slow drift, white noise
+and autocorrelated noise. Splits:
+
+| Split | Days | Use |
+| --- | --- | --- |
+| `fit` | 14 | Clean history for fitting detectors. |
+| `calib` | 7 | Clean week for choosing thresholds. |
+| `test` | 7 | One fault of each type per stream, labeled. |
+
+Fault types (all parameters are in `FAULT_RANGES`):
+
+| Type | What happens | Duration | Magnitude |
+| --- | --- | --- | --- |
+| `drop` | Level falls suddenly | 1 to 6 h | 10 to 50 percent |
+| `leak` | Loss grows linearly from 0 | 6 to 24 h | 15 to 40 percent at the end |
+| `duplicate` | Events counted twice | 1 to 6 h | +10 to 50 percent |
+| `delay` | Events arrive late, backlog lands in the last hour | 1.5 to 4 h | 30 to 80 percent late |
+| `stuck` | KPI repeats its last value | 1 to 4 h | n/a |
+| `gap` | No data | 0.5 to 2 h | 100 percent |
+
+Change the scenario with flags such as `--streams`, `--test-days`,
+`--faults-per-type`, `--noise` and `--ar-noise`. Every output is fully
+determined by the seed and flags.
+
+## Protocol
+
+Applied identically to every detector (`optistreamai/bench/run.py`):
+
+1. Fit on `fit`.
+2. Score `calib` and `test` causally (no look-ahead).
+3. Calibrate: choose the lowest threshold that raises no alarm on the clean
+   `calib` week, with the same 3-point persistence rule. Every method gets
+   the same false alarm budget.
+4. Apply to `test` and score against the labels.
+
+The OptiStreamAI detector is also reported with its fixed operating rule (10
+percent, no calibration) as `optistreamai_trend_fixed_10pct`.
+
+## Baselines
+
+| Name | Method |
+| --- | --- |
+| `static_threshold` | Mean plus or minus k standard deviations of history (fixed min/max rule) |
+| `rolling_zscore` | Z-score against the trailing 1-hour mean and standard deviation |
+| `seasonal_profile` | Relative deviation from the median of the same time of day over the previous 7 days |
+| `arima_one_step` | ARIMA(2,1,2) one-step-ahead forecast error (the earlier OptiStreamAI mode) |
+| `isolation_forest` | scikit-learn IsolationForest on value, time of day, weekday and first difference |
+| `ablation_trend_no_arma` | The OptiStreamAI trend with the ARMA error terms removed |
+
+## Metrics
+
+- **Faults caught (event recall):** share of faults with at least one alarm
+  inside the fault window.
+- **Median delay:** minutes from fault start to first alarm.
+- **False alarms per stream-day:** alarm episodes that do not overlap any
+  fault window (plus a 1-hour recovery grace period).
+- **Point precision, recall, F1:** per 5-minute point.
+- Recall per fault type.
+
+## Reference results (synthetic, seeds 1 to 3, 90 faults)
+
+| Detector | Faults caught | False alarms per stream-day | Point F1 |
+| --- | --- | --- | --- |
+| `static_threshold` | 26/90 (29%) | 0.10 | 0.15 |
+| `rolling_zscore` | 3/90 (3%) | 0.12 | 0.00 |
+| `seasonal_profile` | 75/90 (83%) | 0.16 | 0.59 |
+| `arima_one_step` | 31/90 (34%) | 0.15 | 0.06 |
+| `isolation_forest` | 6/90 (7%) | 0.21 | 0.01 |
+| `optistreamai_trend` | 82/90 (91%) | 0.53 | 0.54 |
+| `optistreamai_trend_fixed_10pct` | 87/90 (97%) | 1.31 | 0.58 |
+| `ablation_trend_no_arma` | 87/90 (97%) | 0.10 | 0.79 |
+
+Reproduce with `python -m optistreamai.bench.run --seed N` for N = 1, 2, 3.
+Small differences can appear across library versions.
+
+What these numbers say, and do not say:
+
+- A day-ahead seasonal trend catches far more faults than fixed thresholds,
+  rolling statistics, one-step ARIMA or IsolationForest on this data.
+- A simple seasonal profile (same time of day, last 7 days) is a strong
+  baseline. Any claim of advantage should be measured against it.
+- On this data, the ARMA error terms raise false alarms after a fault,
+  because the day-ahead forecast starts from a disturbed state. The seasonal
+  regression alone (`ablation_trend_no_arma`) does best. Whether this holds
+  on real data is an open question.
+- The data generator was written by the same author as the method. Results
+  on synthetic data are a sanity check, not evidence of real-world
+  performance. Independent evaluation on public benchmarks (for example the
+  Numenta Anomaly Benchmark or the UCR anomaly archive) or on real streaming
+  KPIs is the next step.
+
+## Suggested student projects
+
+1. Run the protocol on a public anomaly benchmark and report results as found.
+2. Add stronger baselines (Prophet, STL with robust residuals, matrix
+   profile, a small neural forecaster) as `Detector` subclasses.
+3. Study the ARMA effect: refit schedules, robust state updates that skip
+   flagged points, or a longer recovery grace period.
+4. Multi-KPI detection: inject faults that affect only some KPIs (for example
+   ad completions but not plays) and test cross-KPI consistency checks.
+5. Sensitivity: how small a drop or leak can each method detect at a fixed
+   false alarm budget?
+
+## Adding a detector
+
+```python
+from optistreamai.bench.detectors import Detector, ALL
+
+class MyDetector(Detector):
+    name = "my_detector"
+    def scores(self, live):          # self.history holds the fit split
+        ...                          # return one score per live point, higher = worse
+
+ALL.append(MyDetector)
+```
