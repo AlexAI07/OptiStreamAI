@@ -223,11 +223,19 @@ supported. At 0.5 false alarms per day it caught 11 percent of 198 faults,
 against 17 percent for a rolling z-score. All methods caught few faults
 because the tweet series have many natural spikes.
 
+A follow-up pre-registered test made every method direction-aware (an
+upward deviation must be 3 times larger than a downward one to score the
+same), with `--directional`:
+[plan](preregistration/2026-12-02_direction_aware_on_nab.md),
+[results](preregistration/2026-12-02_direction_aware_on_nab_RESULTS.md).
+It raised the trend detector from 21 to 37 of 198 faults, and most
+baselines by a similar amount. The best baseline (rolling z-score, 42)
+still caught more, so the trend detector showed no advantage.
+
 ## Suggested student projects
 
-1. Direction-aware scoring: most pipeline faults push KPIs down while
-   natural events push them up. Pre-register and test one-sided variants of
-   every method on `nab_injected`.
+1. Run `nab_injected` on steadier audience-style KPIs, where a seasonal
+   trend should matter more than on spiky tweet volume.
 2. Add stronger baselines (Prophet, STL with robust residuals, matrix
    profile, a small neural forecaster) as `Detector` subclasses.
 3. Study the ARMA effect: refit schedules, robust state updates that skip
