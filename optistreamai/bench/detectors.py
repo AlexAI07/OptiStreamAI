@@ -38,17 +38,21 @@ class Detector:
         self.history = np.asarray(history, dtype=float)
         return self
 
-    def scores(self, live: np.ndarray) -> np.ndarray:  # pragma: no cover
+    def signed_scores(self, live: np.ndarray) -> np.ndarray:  # pragma: no cover
+        """Negative when the value is below expectation, positive when above."""
         raise NotImplementedError
+
+    def scores(self, live: np.ndarray) -> np.ndarray:
+        return np.abs(self.signed_scores(live))
 
 
 class StaticThreshold(Detector):
     name = "static_threshold"
     description = "Global mean plus or minus k standard deviations of history (a fixed min/max rule)."
 
-    def scores(self, live):
+    def signed_scores(self, live):
         mu, sd = self.history.mean(), self.history.std() + 1e-9
-        return np.abs(np.asarray(live, float) - mu) / sd
+        return (np.asarray(live, float) - mu) / sd
 
 
 class RollingZScore(Detector):
@@ -58,10 +62,10 @@ class RollingZScore(Detector):
     def __init__(self, window: int = 12):
         self.window = window
 
-    def scores(self, live):
+    def signed_scores(self, live):
         y = pd.Series(np.concatenate([self.history[-self.window:], live]))
         prev = y.shift(1).rolling(self.window)
-        z = (y - prev.mean()).abs() / (prev.std() + 1e-9)
+        z = (y - prev.mean()) / (prev.std() + 1e-9)
         return z.to_numpy()[self.window:]
 
 
@@ -72,7 +76,7 @@ class SeasonalProfile(Detector):
     def __init__(self, days: int = 7):
         self.days = days
 
-    def scores(self, live):
+    def signed_scores(self, live):
         y = np.concatenate([self.history, live])
         off = len(self.history)
         out = np.empty(len(live))
@@ -81,7 +85,7 @@ class SeasonalProfile(Detector):
             lags = [y[t - d * self.period] for d in range(1, self.days + 1)
                     if t - d * self.period >= 0]
             exp = max(float(np.median(lags)), 1e-9)
-            out[i] = abs(y[t] - exp) / exp
+            out[i] = (y[t] - exp) / exp
         return out
 
 
@@ -93,7 +97,7 @@ class ArimaOneStep(Detector):
     def __init__(self, order=(2, 1, 2)):
         self.order = order
 
-    def scores(self, live):
+    def signed_scores(self, live):
         from statsmodels.tsa.arima.model import ARIMA
 
         n_fit = min(self.period, len(self.history))  # the most recent day
@@ -102,7 +106,7 @@ class ArimaOneStep(Detector):
         pred = res.get_prediction(start=n_fit, end=n_fit + len(live) - 1)
         mean = np.asarray(pred.predicted_mean)
         sd = np.sqrt(np.asarray(pred.var_pred_mean)) + 1e-9
-        return np.abs(np.asarray(live, float) - mean) / sd
+        return (np.asarray(live, float) - mean) / sd
 
 
 class IsolationForestDetector(Detector):
@@ -129,10 +133,24 @@ class IsolationForestDetector(Detector):
         self.model.fit(self._features(self.history, 0))
         return self
 
-    def scores(self, live):
+    def _raw(self, live):
         y = np.concatenate([self.history[-1:], live])
         X = self._features(y, len(self.history) - 1)[1:]
         return -self.model.score_samples(X)
+
+    def scores(self, live):
+        return self._raw(live)
+
+    def signed_scores(self, live):
+        """IsolationForest has no direction. The sign comes from whether the
+        value is below the median of the same time of day in the history."""
+        live = np.asarray(live, float)
+        slot_h = (np.arange(len(self.history)) + self.offset) % self.period
+        med = pd.Series(self.history).groupby(slot_h).median()
+        slot_l = (np.arange(len(self.history), len(self.history) + len(live))
+                  + self.offset) % self.period
+        below = live < med.reindex(slot_l).to_numpy()
+        return np.where(below, -1.0, 1.0) * self._raw(live)
 
 
 class OptiStreamTrend(Detector):
@@ -148,8 +166,10 @@ class OptiStreamTrend(Detector):
         self.model = DayAheadTrend(cfg).fit(self.history)
         return self
 
-    def scores(self, live):
-        return self.model.score(np.asarray(live, float))
+    def signed_scores(self, live):
+        live = np.asarray(live, float)
+        exp = self.model.expected(live)
+        return (live - exp) / exp
 
 
 class OptiStreamTrendNoArma(OptiStreamTrend):
@@ -158,6 +178,22 @@ class OptiStreamTrendNoArma(OptiStreamTrend):
                    "(seasonal regression only).")
 
     order = (0, 0, 0)
+
+
+def directional(cls, up_factor: float = 3.0):
+    """Direction-aware version of a detector: an upward deviation must be
+    ``up_factor`` times larger than a downward one to score the same."""
+
+    class Directional(cls):
+        name = f"{cls.name}_dir"
+        description = f"{cls.description} Direction-aware (upward deviations divided by {up_factor:g})."
+
+        def scores(self, live):
+            s = np.asarray(self.signed_scores(live), float)
+            return np.where(s < 0, -s, s / up_factor)
+
+    Directional.__name__ = f"{cls.__name__}Directional"
+    return Directional
 
 
 ALL = [StaticThreshold, RollingZScore, SeasonalProfile, ArimaOneStep,
