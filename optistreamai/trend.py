@@ -42,7 +42,8 @@ class TrendConfig:
     period_day: int = 288     # points per day (5-minute data)
     k_day: int = 6            # Fourier pairs for the daily shape
     k_weekend: int = 2        # extra daily Fourier pairs active on weekends
-    weekend_days: tuple = (5, 6)  # day-of-week index of weekend days (0 = first day of data)
+    weekend_days: tuple = (5, 6)  # Saturday and Sunday (0 = Monday)
+    offset: int = 0           # points from Monday 00:00 to the first data point
     order: tuple = (1, 0, 1)  # ARMA error order
     threshold: float = 0.10   # relative deviation that counts as a breach
     persist: int = 3          # consecutive breaches needed to raise a flag
@@ -55,12 +56,16 @@ class DayAheadTrend:
         self.cfg = cfg or TrendConfig()
         self._res = None
         self._n_fit = 0
+        self._use_weekend = True
 
     def _exog(self, start: int, n: int) -> np.ndarray:
-        idx = np.arange(start, start + n)
         c = self.cfg
+        idx = np.arange(start, start + n) + c.offset
+        parts = [fourier_terms(idx, c.period_day, c.k_day)]
+        if not self._use_weekend:
+            return np.column_stack(parts)
         weekend = np.isin((idx // c.period_day) % 7, c.weekend_days).astype(float)
-        parts = [fourier_terms(idx, c.period_day, c.k_day), weekend[:, None]]
+        parts.append(weekend[:, None])
         if c.k_weekend:
             parts.append(fourier_terms(idx, c.period_day, c.k_weekend) * weekend[:, None])
         return np.column_stack(parts)
@@ -70,6 +75,11 @@ class DayAheadTrend:
 
         y = np.log1p(np.clip(np.asarray(history, dtype=float), 0, None))
         self._n_fit = len(y)
+        # weekend terms need both weekday and weekend days in the history
+        c = self.cfg
+        days = (np.arange(len(y)) + c.offset) // c.period_day % 7
+        is_we = np.isin(days, c.weekend_days)
+        self._use_weekend = bool(is_we.any() and (~is_we).any())
         model = SARIMAX(y, exog=self._exog(0, len(y)), order=self.cfg.order,
                         trend="c")
         self._res = model.fit(disp=False, maxiter=200)

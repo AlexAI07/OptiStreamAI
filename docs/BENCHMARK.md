@@ -141,13 +141,75 @@ What these numbers say, and do not say:
   on real data is an open question.
 - The data generator was written by the same author as the method. Results
   on synthetic data are a sanity check, not evidence of real-world
-  performance. Independent evaluation on public benchmarks (for example the
-  Numenta Anomaly Benchmark or the UCR anomaly archive) or on real streaming
-  KPIs is the next step.
+  performance. See the NAB results below for real data.
+
+## Real data: Numenta Anomaly Benchmark (NAB)
+
+`optistreamai/bench/nab.py` runs the same detectors on public, labeled,
+real-world series from [NAB](https://github.com/numenta/NAB) (MIT
+license). The series were chosen before any results were seen, as the ones
+most like streaming audience KPIs (event counts or demand with a daily
+cycle): NYC taxi passengers (30-minute counts, 5 windows) and tweet volume
+for 10 companies (5-minute counts, 33 windows). 38 labeled windows in total.
+
+```bash
+git clone --depth 1 https://github.com/numenta/NAB.git
+python -m optistreamai.bench.nab --nab-root NAB --out results/nab
+```
+
+Protocol: data before the first labeled window is treated as clean. Its
+last day calibrates the threshold (no alarm allowed, 3-point persistence)
+and the rest is fit history. A window counts as detected if any alarm falls
+inside it. Alarm episodes outside all windows are false alarms. This is a
+simpler score than the official NAB scoreboard.
+
+Reference results (about 4 minutes on a laptop):
+
+| Detector | Windows detected | False alarms per series-day |
+| --- | --- | --- |
+| `static_threshold` | 35/38 (92%) | 1.97 |
+| `rolling_zscore` | 29/38 (76%) | 0.73 |
+| `seasonal_profile` | 30/38 (79%) | 0.98 |
+| `arima_one_step` | 33/38 (87%) | 2.67 |
+| `isolation_forest` | 33/38 (87%) | 2.04 |
+| `optistreamai_trend` | 35/38 (92%) | 1.81 |
+| `ablation_trend_no_arma` | 35/38 (92%) | 1.70 |
+
+At an equal false alarm rate (threshold swept per series using the labels,
+an upper bound used only to compare methods):
+
+| Detector | at 0.25 per day | at 0.5 per day | at 1.0 per day |
+| --- | --- | --- | --- |
+| `static_threshold` | 30/38 | 33/38 | 36/38 |
+| `rolling_zscore` | 23/38 | 27/38 | 36/38 |
+| `seasonal_profile` | 25/38 | 32/38 | 34/38 |
+| `arima_one_step` | 27/38 | 35/38 | 36/38 |
+| `isolation_forest` | 33/38 | 36/38 | 38/38 |
+| `optistreamai_trend` | 25/38 | 32/38 | 37/38 |
+| `ablation_trend_no_arma` | 28/38 | 33/38 | 37/38 |
+
+What this shows:
+
+- On these real series the trend detector is not better than standard
+  methods. At equal false alarm rates, IsolationForest and a static threshold
+  catch the most windows.
+- Most NAB anomalies in these series are large spikes (news events, a
+  marathon, a snowstorm). Almost any method catches a large spike. The
+  trend method is built for silent, sustained shifts (partial drops, slow
+  leaks, duplicates), which NAB rarely contains. NAB therefore tests a
+  different problem from the one OptiStreamAI targets.
+- One calibration day is short for real data, so every method raises more
+  false alarms on NAB than on the synthetic data.
+- The trend detector raises its first alarm somewhat earlier in the window
+  (median position 0.19 versus 0.26 to 0.30 for the others), a small effect
+  on 38 windows.
+- A fair test of the method's purpose needs real KPI data with labeled
+  pipeline faults, or real series with faults injected as in `faultgen`.
 
 ## Suggested student projects
 
-1. Run the protocol on a public anomaly benchmark and report results as found.
+1. Inject `faultgen` faults (drops, leaks, duplicates) into real NAB series
+   and compare methods on those, since NAB's own labels are mostly spikes.
 2. Add stronger baselines (Prophet, STL with robust residuals, matrix
    profile, a small neural forecaster) as `Detector` subclasses.
 3. Study the ARMA effect: refit schedules, robust state updates that skip

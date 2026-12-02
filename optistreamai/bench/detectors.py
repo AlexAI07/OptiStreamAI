@@ -26,6 +26,13 @@ warnings.filterwarnings("ignore")
 class Detector:
     name = "base"
     description = ""
+    period = 288   # points per day
+    offset = 0     # points from Monday 00:00 to the first history point
+
+    def configure(self, period: int, offset: int) -> "Detector":
+        """Set the sampling layout before fit (defaults suit the synthetic data)."""
+        self.period, self.offset = int(period), int(offset)
+        return self
 
     def fit(self, history: np.ndarray) -> "Detector":
         self.history = np.asarray(history, dtype=float)
@@ -62,8 +69,8 @@ class SeasonalProfile(Detector):
     name = "seasonal_profile"
     description = "Relative deviation from the median of the same time of day over the previous 7 days."
 
-    def __init__(self, period: int = 288, days: int = 7):
-        self.period, self.days = period, days
+    def __init__(self, days: int = 7):
+        self.days = days
 
     def scores(self, live):
         y = np.concatenate([self.history, live])
@@ -83,16 +90,16 @@ class ArimaOneStep(Detector):
     description = ("ARIMA(2,1,2) one-step-ahead forecast, z-score of the error. "
                    "This is the earlier OptiStreamAI prototype mode.")
 
-    def __init__(self, order=(2, 1, 2), fit_points: int = 288):
-        self.order, self.fit_points = order, fit_points
+    def __init__(self, order=(2, 1, 2)):
+        self.order = order
 
     def scores(self, live):
         from statsmodels.tsa.arima.model import ARIMA
 
-        res = ARIMA(self.history[-self.fit_points:], order=self.order).fit()
+        n_fit = min(self.period, len(self.history))  # the most recent day
+        res = ARIMA(self.history[-n_fit:], order=self.order).fit()
         res = res.append(np.asarray(live, float), refit=False)
-        pred = res.get_prediction(start=self.fit_points,
-                                  end=self.fit_points + len(live) - 1)
+        pred = res.get_prediction(start=n_fit, end=n_fit + len(live) - 1)
         mean = np.asarray(pred.predicted_mean)
         sd = np.sqrt(np.asarray(pred.var_pred_mean)) + 1e-9
         return np.abs(np.asarray(live, float) - mean) / sd
@@ -102,11 +109,11 @@ class IsolationForestDetector(Detector):
     name = "isolation_forest"
     description = "scikit-learn IsolationForest on value, time of day, weekday and first difference."
 
-    def __init__(self, period: int = 288, seed: int = 0):
-        self.period, self.seed = period, seed
+    def __init__(self, seed: int = 0):
+        self.seed = seed
 
     def _features(self, y, start):
-        idx = np.arange(start, start + len(y))
+        idx = np.arange(start, start + len(y)) + self.offset
         tod = 2 * np.pi * (idx % self.period) / self.period
         dow = (idx // self.period) % 7
         diff = np.diff(y, prepend=y[0])
@@ -133,12 +140,12 @@ class OptiStreamTrend(Detector):
     description = ("OptiStreamAI day-ahead trend: Fourier plus ARMA(1,1) model fitted on history, "
                    "forecast one day at a time, relative deviation from the trend.")
 
-    def __init__(self, cfg: TrendConfig | None = None):
-        self.cfg = cfg or TrendConfig()
+    order = (1, 0, 1)
 
     def fit(self, history):
         super().fit(history)
-        self.model = DayAheadTrend(self.cfg).fit(self.history)
+        cfg = TrendConfig(order=self.order, period_day=self.period, offset=self.offset)
+        self.model = DayAheadTrend(cfg).fit(self.history)
         return self
 
     def scores(self, live):
@@ -150,8 +157,7 @@ class OptiStreamTrendNoArma(OptiStreamTrend):
     description = ("Ablation: the same day-ahead trend with the ARMA error terms removed "
                    "(seasonal regression only).")
 
-    def __init__(self):
-        super().__init__(TrendConfig(order=(0, 0, 0)))
+    order = (0, 0, 0)
 
 
 ALL = [StaticThreshold, RollingZScore, SeasonalProfile, ArimaOneStep,

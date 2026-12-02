@@ -114,6 +114,7 @@ optistreamai-python/
 | `python scripts/smoke.py` | Validate the engine end to end (real ARIMA + IsolationForest) and print a summary. |
 | `python -m optistreamai.bench.faultgen --out data/bench` | Generate a labeled synthetic fault dataset. |
 | `python -m optistreamai.bench.run --seed 1` | Run the detection benchmark. |
+| `python -m optistreamai.bench.nab --nab-root NAB` | Run the benchmark on real NAB series (clone NAB first). |
 | `python -m pytest -q tests` | Run the benchmark tests. |
 
 ## The five reference streams
