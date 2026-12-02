@@ -66,3 +66,24 @@ def test_benchmark_runs_with_fast_detectors():
               verbose=False)
     assert set(out["results"]) == {"static_threshold", "seasonal_profile"}
     assert len({d.name for d in ALL}) == len(ALL)
+
+
+def test_nab_runner_on_a_tiny_fake_series(tmp_path):
+    import json as _json
+
+    import pandas as pd
+
+    from optistreamai.bench import nab
+
+    ts = pd.date_range("2026-01-05", periods=48 * 6, freq="30min")
+    y = 100 + 50 * np.sin(2 * np.pi * np.arange(len(ts)) / 48)
+    y[48 * 5 + 10:48 * 5 + 20] *= 0.3
+    (tmp_path / "data" / "x").mkdir(parents=True)
+    pd.DataFrame({"timestamp": ts, "value": y}).to_csv(tmp_path / "data/x/s.csv", index=False)
+    win = {"x/s.csv": [[str(ts[48 * 5 + 5]), str(ts[48 * 5 + 30])]]}
+    (tmp_path / "labels").mkdir()
+    (tmp_path / "labels/combined_windows.json").write_text(_json.dumps(win))
+    ser = nab.load_series(tmp_path, "x/s.csv", win)
+    assert ser["period"] == 48 and ser["offset"] == 0
+    out = nab.run_series(ser, [SeasonalProfile, StaticThreshold])
+    assert out["seasonal_profile"]["detected"] == 1
