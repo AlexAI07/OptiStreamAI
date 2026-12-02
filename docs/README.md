@@ -15,6 +15,7 @@ with the [project README](../README.md), then use the guides below.
 | [TECH_STACK.md](TECH_STACK.md) | Engineers / Stakeholders | Libraries used and why |
 | [API_AND_DATA_MODEL.md](API_AND_DATA_MODEL.md) | Engineers | Dataclasses, schemas, and the engine's public functions |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Everyone | Install/runtime/build problems and fixes |
+| [BENCHMARK.md](BENCHMARK.md) | Researchers / Students | Labeled fault dataset, benchmark protocol, baselines, reference results |
 | [EXTENDING_OPTISTREAMAI.md](EXTENDING_OPTISTREAMAI.md) | Engineers | Add streams, rules, detectors, connectors, notifications |
 
 ## Screenshots
