@@ -206,10 +206,28 @@ What this shows:
 - A fair test of the method's purpose needs real KPI data with labeled
   pipeline faults, or real series with faults injected as in `faultgen`.
 
+## Real data with injected faults (pre-registered)
+
+`optistreamai/bench/nab_injected.py` injects the six `faultgen` fault types
+into the same 11 NAB series and scores detection at equal false alarm
+rates. The plan was committed before the run:
+[plan](preregistration/2026-12-02_injected_faults_on_nab.md),
+[results](preregistration/2026-12-02_injected_faults_on_nab_RESULTS.md).
+
+```bash
+python -m optistreamai.bench.nab_injected --nab-root NAB --seeds 1 2 3
+```
+
+Result: the hypothesis that the trend detector beats the baselines was not
+supported. At 0.5 false alarms per day it caught 11 percent of 198 faults,
+against 17 percent for a rolling z-score. All methods caught few faults
+because the tweet series have many natural spikes.
+
 ## Suggested student projects
 
-1. Inject `faultgen` faults (drops, leaks, duplicates) into real NAB series
-   and compare methods on those, since NAB's own labels are mostly spikes.
+1. Direction-aware scoring: most pipeline faults push KPIs down while
+   natural events push them up. Pre-register and test one-sided variants of
+   every method on `nab_injected`.
 2. Add stronger baselines (Prophet, STL with robust residuals, matrix
    profile, a small neural forecaster) as `Detector` subclasses.
 3. Study the ARMA effect: refit schedules, robust state updates that skip

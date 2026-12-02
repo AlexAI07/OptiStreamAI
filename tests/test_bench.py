@@ -87,3 +87,21 @@ def test_nab_runner_on_a_tiny_fake_series(tmp_path):
     assert ser["period"] == 48 and ser["offset"] == 0
     out = nab.run_series(ser, [SeasonalProfile, StaticThreshold])
     assert out["seasonal_profile"]["detected"] == 1
+
+
+def test_injection_places_all_types_outside_nab_windows():
+    import pandas as pd
+
+    from optistreamai.bench import nab_injected
+
+    n = 288 * 20
+    ser = {"key": "fake", "y": np.full(n, 100.0), "period": 288, "offset": 0,
+           "windows": [(288 * 5, 288 * 5 + 100), (288 * 12, 288 * 12 + 100)], "step_min": 5.0,
+           "ts": pd.date_range("2026-01-05", periods=n, freq="5min")}
+    y, faults = nab_injected.inject(ser, seed=1, series_idx=0)
+    assert sorted(f["type"] for f in faults) == sorted(faultgen.FAULT_TYPES)
+    for f in faults:
+        assert f["start"] > 288 * 5
+        for a, b in ser["windows"]:
+            assert f["end"] < a or f["start"] > b
+    assert not np.allclose(y, 100.0)
