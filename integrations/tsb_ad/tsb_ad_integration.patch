@@ -1,4 +1,4 @@
-From f404bbb851b4b976ff5152b8bef5b9c173ab90c1 Mon Sep 17 00:00:00 2001
+From 89ff5e6b8984c960f0f88dc8ee7b52b1a2c1154a Mon Sep 17 00:00:00 2001
 From: AlexAI07 <472612+AlexAI07@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 13:43:14 +0000
 Subject: [PATCH] Add OptiStreamAI detector (semi-supervised, univariate)
@@ -13,7 +13,7 @@ Claude-Session: https://claude.ai/code/session_01ANz4zpPVZ7QF5RjazpvwdN
  create mode 100644 TSB_AD/models/OptiStreamAI.py
 
 diff --git a/TSB_AD/HP_list.py b/TSB_AD/HP_list.py
-index 98bf9a4..4359783 100644
+index 98bf9a4..705638c 100644
 --- a/TSB_AD/HP_list.py
 +++ b/TSB_AD/HP_list.py
 @@ -147,6 +147,11 @@ Optimal_Multi_algo_HP_dict = {
@@ -32,7 +32,7 @@ index 98bf9a4..4359783 100644
  }
  
  Optimal_Uni_algo_HP_dict = {
-+    'OptiStreamAI': {'k': 3, 'arma': False, 'persist': 3},
++    'OptiStreamAI': {'k': 6, 'arma': True, 'persist': 1},
      'Sub_IForest': {'periodicity': 1, 'n_estimators': 150},
      'IForest': {'n_estimators': 200},
      'Sub_LOF': {'periodicity': 2, 'n_neighbors': 30},
