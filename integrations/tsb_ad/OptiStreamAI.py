@@ -16,11 +16,14 @@ gradual leaks and long level shifts that a one-step-ahead model absorbs.
 
 1. Seasonal regression: y_t = c + sum_j [a_j sin(2 pi j t / P) + b_j cos(2 pi j t / P)] + e_t
    with k Fourier pairs and period P (estimated with TSB-AD's find_length_rank
-   when not given). Optionally e_t follows an ARMA(1,1) process (statsmodels
-   SARIMAX), as in the released OptiStreamAI v0.1.0.
+   when not given). Optionally e_t follows an ARMA(1,1) process, as in the
+   released OptiStreamAI v0.1.0. Here it is estimated in two stages
+   (least squares regression, then ARMA on its residuals, last 10,000
+   training points at most) instead of jointly with SARIMAX, so that series
+   with hundreds of thousands of points run in seconds.
 2. The model is fitted once on the training prefix (semi-supervised setting).
-3. The test series is forecast in blocks of one period. After each block the
-   model state is extended with the observed values, without refitting.
+3. The test series is forecast in blocks of one period. Each block is
+   forecast from data up to the end of the previous block, without refitting.
 4. Score: absolute deviation from the forecast divided by a robust scale
    (median absolute deviation of the training residuals).
 5. Persistence: the released method raises a flag only after `persist`
@@ -62,16 +65,14 @@ def _fourier(idx: np.ndarray, period: int, k: int) -> np.ndarray:
 def _causal_running_min(x: np.ndarray, k: int) -> np.ndarray:
     if k <= 1:
         return x
-    n = len(x)
-    out = np.empty(n)
-    for i in range(n):
-        out[i] = x[max(0, i - k + 1):i + 1].min()
-    return out
+    pad = np.concatenate([np.full(k - 1, np.inf), x])
+    return np.lib.stride_tricks.sliding_window_view(pad, k).min(axis=1)
 
 
 class OptiStreamAI(BaseDetector):
-    def __init__(self, period=0, k=3, arma=False, persist=3, normalize=True):
+    def __init__(self, period=0, k=3, arma=False, persist=3, normalize=True, arma_window=10000):
         super().__init__()
+        self.arma_window = int(arma_window)
         self.period = int(period)
         self.k = int(k)
         self.arma = bool(arma)
@@ -99,77 +100,99 @@ class OptiStreamAI(BaseDetector):
         self.k_ = k
 
         exog = _fourier(np.arange(len(x)), P, k)
-        self._res = None
-        if self.arma and len(x) > 4 * (2 * k + 3):
+        A = np.column_stack([np.ones(len(x)), exog])
+        self.beta_, *_ = np.linalg.lstsq(A, x, rcond=None)
+        resid = x - A @ self.beta_
+
+        # Optional ARMA(1,1) on the regression errors. Two-stage estimate
+        # (regression first, then ARMA on its residuals) so that long series
+        # stay fast. The ARMA is fitted on at most the last `arma_window`
+        # training points.
+        self.phi_, self.theta_, self.c_ = 0.0, 0.0, 0.0
+        self.has_arma_ = False
+        if self.arma and len(x) > 50:
             try:
-                from statsmodels.tsa.statespace.sarimax import SARIMAX
+                from statsmodels.tsa.arima.model import ARIMA
+                r = resid[-self.arma_window:]
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    model = SARIMAX(x, exog=exog if k else None, order=(1, 0, 1), trend="c")
-                    self._res = model.fit(disp=False, maxiter=200)
-                fitted = np.asarray(self._res.fittedvalues, dtype=float)
+                    fit = ARIMA(r, order=(1, 0, 1), trend="c").fit()
+                par = dict(zip(fit.model.param_names, fit.params))
+                self.phi_ = float(np.clip(par.get("ar.L1", 0.0), -0.999, 0.999))
+                self.theta_ = float(np.clip(par.get("ma.L1", 0.0), -0.999, 0.999))
+                self.c_ = float(par.get("const", 0.0))
+                self.has_arma_ = True
             except Exception:
-                self._res = None
-        if self._res is None:
-            A = np.column_stack([np.ones(len(x)), exog])
-            self.beta_, *_ = np.linalg.lstsq(A, x, rcond=None)
-            fitted = A @ self.beta_
+                self.has_arma_ = False
 
-        resid = x - fitted
-        mad = np.median(np.abs(resid - np.median(resid))) * 1.4826
-        self.scale_ = float(mad) if mad > 1e-9 else (float(np.std(resid)) or 1.0)
-        self.decision_scores_ = self._score(x, start=0, use_forecast=False, fitted=fitted)
+        fitted = A @ self.beta_ + self._arma_correction(resid, origins=None)
+        res2 = x - fitted
+        mad = np.median(np.abs(res2 - np.median(res2))) * 1.4826
+        self.scale_ = float(mad) if mad > 1e-9 else (float(np.std(res2)) or 1.0)
+        self.decision_scores_ = _causal_running_min(np.abs(res2) / self.scale_, self.persist)
         return self
 
-    # ---------------------------------------------------------- scoring
-    def _score(self, x, start, use_forecast, fitted=None):
-        if not use_forecast:
-            dev = np.abs(x - fitted) / self.scale_
-        else:
-            dev = np.abs(x - self._expected(x, start)) / self.scale_
-        return _causal_running_min(dev, self.persist)
+    # ------------------------------------------------------------ ARMA part
+    def _innovations(self, r):
+        """One-step innovations of the ARMA(1,1) model for residual series r."""
+        phi, th, mu = self.phi_, self.theta_, self.c_
+        z = r - mu
+        e = np.empty(len(z))
+        prev_z, prev_e = 0.0, 0.0
+        for t in range(len(z)):
+            e[t] = z[t] - phi * prev_z - th * prev_e
+            prev_z, prev_e = z[t], e[t]
+        return e
 
-    def _expected(self, x, start):
-        """Season-ahead expected values for x, whose first point has index `start`."""
-        P, k = self.period_, self.k_
-        n = len(x)
-        idx = np.arange(start, start + n)
-        exog = _fourier(idx, P, k)
-        if self._res is None:
-            A = np.column_stack([np.ones(n), exog])
-            return A @ self.beta_
-        out = np.empty(n)
-        res = self._res
-        for s in range(0, n, P):
-            e = min(P, n - s)
-            ex = exog[s:s + e] if k else None
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                fc = res.forecast(steps=e, exog=ex)
-                out[s:s + e] = np.asarray(fc, dtype=float)
-                res = res.extend(x[s:s + e], exog=ex)
+    def _arma_correction(self, r, origins):
+        """ARMA forecast of the regression residual r.
+
+        origins=None gives one-step-ahead (in-sample) predictions. Otherwise
+        `origins` is an array that, for every point, holds the index of the
+        last point known when its forecast was made (the end of the previous
+        season block). h-step forecast from origin o:
+        mu + phi**(h-1) * (phi * z_o + theta * e_o).
+        """
+        n = len(r)
+        if not self.has_arma_:
+            return np.zeros(n)
+        phi, th, mu = self.phi_, self.theta_, self.c_
+        z = r - mu
+        e = self._innovations(r)
+        if origins is None:
+            out = np.full(n, mu)
+            out[1:] += phi * z[:-1] + th * e[:-1]
+            return out
+        out = np.full(n, mu)
+        ok = origins >= 0
+        o = origins[ok]
+        h = np.arange(n)[ok] - o
+        out[ok] += phi ** (h - 1) * (phi * z[o] + th * e[o])
         return out
 
+    # ---------------------------------------------------------- scoring
     def decision_function(self, X):
-        """Score a series that continues directly after the training data.
+        """Score a series that starts with the training data.
 
-        If X starts with the training data (TSB-AD passes the full series in the
-        semi-supervised setting), the training part is scored with in-sample
-        fitted values and the rest is forecast season-ahead.
+        TSB-AD passes the full series in the semi-supervised setting. The
+        training part is scored with in-sample fitted values. The rest is
+        forecast season-ahead: every point of a test season is predicted
+        from data that ended when the previous season ended.
         """
         x = np.asarray(X, dtype=float).reshape(len(X), -1)[:, 0]
         x = (x - self.mu_) / self.sd_
-        n_tr = self.n_train_
-        if len(x) <= n_tr:
-            return self.decision_scores_[:len(x)].copy()
-        test = x[n_tr:]
-        dev_test = np.abs(test - self._expected(test, n_tr)) / self.scale_
-        dev_train = np.abs(x[:n_tr] - self._fitted_train(x[:n_tr])) / self.scale_
-        dev = np.concatenate([dev_train, dev_test])
+        n, n_tr, P = len(x), self.n_train_, self.period_
+        if n <= n_tr:
+            return self.decision_scores_[:n].copy()
+        A = np.column_stack([np.ones(n), _fourier(np.arange(n), P, self.k_)])
+        base = A @ self.beta_
+        r = x - base
+        idx = np.arange(n)
+        origins = np.full(n, -1)
+        test = idx >= n_tr
+        origins[test] = n_tr - 1 + ((idx[test] - n_tr) // P) * P
+        fc = self._arma_correction(r, origins)
+        insample = self._arma_correction(r, None)
+        expected = base + np.where(test, fc, insample)
+        dev = np.abs(x - expected) / self.scale_
         return _causal_running_min(dev, self.persist)
-
-    def _fitted_train(self, x):
-        if self._res is not None:
-            return np.asarray(self._res.fittedvalues, dtype=float)[:len(x)]
-        A = np.column_stack([np.ones(len(x)), _fourier(np.arange(len(x)), self.period_, self.k_)])
-        return A @ self.beta_
