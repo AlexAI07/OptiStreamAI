@@ -105,3 +105,16 @@ def test_injection_places_all_types_outside_nab_windows():
         for a, b in ser["windows"]:
             assert f["end"] < a or f["start"] > b
     assert not np.allclose(y, 100.0)
+
+
+def test_directional_scores_downweight_upward_deviations():
+    from optistreamai.bench.detectors import directional
+
+    hist = np.full(288 * 8, 100.0) + np.random.default_rng(0).normal(0, 1, 288 * 8)
+    live = np.full(10, 100.0)
+    live[2], live[5] = 70.0, 130.0
+    d = directional(SeasonalProfile)().fit(hist)
+    sc = d.scores(live)
+    assert np.isclose(sc[2], 3 * sc[5], rtol=0.1)
+    assert np.allclose(SeasonalProfile().fit(hist).scores(live), np.abs(d.signed_scores(live)))
+    assert len({cls.name for cls in ALL}) == len({directional(c).name for c in ALL})

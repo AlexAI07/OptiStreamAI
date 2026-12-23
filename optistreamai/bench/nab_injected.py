@@ -21,7 +21,7 @@ import numpy as np
 
 from ..trend import persist
 from . import faultgen
-from .detectors import ALL
+from .detectors import ALL, directional
 from .metrics import runs
 from .nab import SERIES, load_series
 from .run import calibrate
@@ -170,9 +170,13 @@ def main(argv=None):
     p.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     p.add_argument("--out", type=Path, default=Path("results/nab_injected"))
     p.add_argument("--only", nargs="*")
+    p.add_argument("--directional", action="store_true",
+                   help="use direction-aware scoring for every detector")
     a = p.parse_args(argv)
     windows = json.loads((a.nab_root / "labels" / "combined_windows.json").read_text())
     dets = [d for d in ALL if not a.only or d.name in a.only]
+    if a.directional:
+        dets = [directional(d) for d in dets]
     records = []
     for seed in a.seeds:
         for i, key in enumerate(SERIES):
