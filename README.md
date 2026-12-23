@@ -1,19 +1,70 @@
 # OptiStreamAI (Python)
 
-An AI/ML data-quality, anomaly-detection, and incident-correlation system for
-video-streaming telemetry, built in **Python** with **statsmodels (ARIMA)**,
-**scikit-learn (IsolationForest)**, **pandas**, and a **Streamlit** UI.
+**ML-based data prediction and anomaly detection tool.**
 
-It monitors events such as plays, errors, buffering, latency, ad beacons,
-ingestion lag, and data-quality issues, and runs the full workflow end to end:
+OptiStreamAI recognizes patterns in historical data, predicts how that data
+will look in the future, and validates new data against the predicted trend
+when it arrives. When deviations exceed the predicted threshold, it flags a
+data anomaly.
 
-> streaming-domain validation -> ARIMA forecasting + IsolationForest scoring ->
-> business KPI context -> incident correlation -> root-cause / remediation ->
-> QA feedback -> rule/model improvement
+It works on time-based data from any field, such as events, transactions,
+traffic or sensor readings.
 
-This is a Python implementation of the OptiStreamAI system. (A React/TypeScript
-sibling exists in a separate repository.) The analytics engine uses the real
-libraries the platform is designed around, so detection is computed, not mocked.
+## Try it on your own data
+
+You need Python 3.10+ and a CSV with one time column and one numeric column.
+
+```bash
+git clone https://github.com/AlexAI07/OptiStreamAI
+cd OptiStreamAI
+python -m venv .venv
+# Windows:        .venv\Scripts\activate
+# macOS / Linux:  source .venv/bin/activate
+pip install -r requirements.txt
+
+# 1. Check that it runs, using the included sample (synthetic, one known drop)
+python -m optistreamai.check_csv examples/sample_hourly.csv --time timestamp --value events
+
+# 2. Run it on your file, using your own column names
+python -m optistreamai.check_csv your_data.csv --time date --value orders --split 2026-12-01
+```
+
+Everything before `--split` is history that the model learns from. Everything
+from that date on is treated as new data and compared with the prediction, one
+day at a time. The command prints the anomalies and saves two files in
+`results/`: `chart.html` (open it in a browser) and `validated.csv`.
+
+- **Interval:** daily, hourly, or any shorter interval that divides a day evenly.
+- **History:** about 28 days for daily data, 14 days for shorter intervals.
+  Leave known problems out of the history, because the model learns from it.
+- **Too many or too few flags:** change `--confidence` (default 0.99) or
+  `--persist` (consecutive points needed to flag).
+- **Privacy:** everything runs on your computer. No data is sent anywhere.
+
+Limits to know about: it replays a file rather than connecting to a live
+source, it checks one series at a time, it does not know about holidays or
+growth trends, and some false alarms are normal. It predicts poorly when
+values are very low or irregular. In our
+[tests on real public data](docs/preregistration/2026-12-02_injected_faults_on_nab_RESULTS.md),
+the underlying method did not outperform standard methods.
+
+Feedback is welcome in
+[Issues](https://github.com/AlexAI07/OptiStreamAI/issues): did the predicted
+trend look right, were the flagged anomalies real, and what did it miss?
+Please do not post confidential data.
+
+## Demo dashboard
+
+The repository also includes a Streamlit dashboard that shows a full workflow
+on **generated video-streaming telemetry**, one example use:
+
+> validation -> ARIMA forecasting + IsolationForest scoring -> incident
+> correlation -> root-cause / remediation -> feedback
+
+It uses **statsmodels (ARIMA)** and **scikit-learn (IsolationForest)**, so
+detection is computed, not mocked. A React/TypeScript sibling is in
+[OptiStreamAI-ts](https://github.com/AlexAI07/OptiStreamAI-ts). To start it, see
+[Start the dashboard](#start-the-dashboard).
 
 ## For researchers
 
@@ -21,7 +72,7 @@ OptiStreamAI is open source under the Apache License 2.0. The repository
 includes a reproducible research benchmark:
 
 - `optistreamai/trend.py`: the day-ahead trend detector (learn the expected
-  KPI trend from history, compare live data with it, flag sustained gaps).
+  trend from history, compare new data with it, flag sustained gaps).
 - `optistreamai/bench/faultgen.py`: a labeled synthetic dataset generator
   that injects drops, gradual leaks, duplicates, delays, stuck values and
   gaps.
@@ -33,15 +84,14 @@ python -m optistreamai.bench.run --seed 1 --out results
 ```
 
 Protocol, metrics, reference results and suggested student projects are in
-[docs/BENCHMARK.md](docs/BENCHMARK.md). All data is synthetic.
+[docs/BENCHMARK.md](docs/BENCHMARK.md). The generated dataset is synthetic. The
+NAB commands below use real public series.
 
-## Quick start
+## Start the dashboard
+
+After the install steps above:
 
 ```bash
-python -m venv .venv
-# Windows:        .venv\Scripts\activate
-# macOS / Linux:  source .venv/bin/activate
-pip install -r requirements.txt
 streamlit run app.py
 ```
 
@@ -90,7 +140,10 @@ IsolationForest on fresh data), **Reset** (deterministic baseline), and a
 optistreamai-python/
 ├─ app.py                     Streamlit entry: nav + sidebar filters/controls
 ├─ requirements.txt
+├─ examples/                  Sample CSV (synthetic)
 ├─ optistreamai/              Engine (pure Python, no UI)
+│  ├─ check_csv.py            Check your own CSV
+│  ├─ trend.py                Day-ahead trend detector
 │  ├─ models.py               Dataclasses + literals
 │  ├─ streams.py              The 5 reference streams + filter dimensions
 │  ├─ anomaly_profiles.py     Per-anomaly-type knowledge base
@@ -110,6 +163,7 @@ optistreamai-python/
 
 | Command | Purpose |
 | --- | --- |
+| `python -m optistreamai.check_csv FILE --time COL --value COL` | Find anomalies in your own CSV. |
 | `streamlit run app.py` | Start the app. |
 | `python scripts/smoke.py` | Validate the engine end to end (real ARIMA + IsolationForest) and print a summary. |
 | `python -m optistreamai.bench.faultgen --out data/bench` | Generate a labeled synthetic fault dataset. |
@@ -124,7 +178,7 @@ US-East HVOD, EU-Live, LATAM FAST, Mobile AVOD, CTV Premium. Detected anomaly
 types: CDN cache miss, ETL delay, timestamp gap, duplicate event, missing ad
 beacon, buffering spike, regional outage, schema drift.
 
-## Current limitations
+## Current limitations of the dashboard
 
 - **Generated telemetry.** Data is produced deterministically in
   `optistreamai/generators.py`; there are no real source connectors (BigQuery,
